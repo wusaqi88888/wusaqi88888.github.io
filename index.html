@@ -71,6 +71,7 @@ header{
 .userchip .role{font-size:11px;color:var(--accent)}
 .linkbtn{background:none;border:none;color:var(--muted);font-size:13px;cursor:pointer;font-family:inherit;padding:6px}
 .linkbtn:hover{color:var(--danger)}
+.linkbtn.plain:hover{color:var(--brand)}
 .loginbtn{display:flex;align-items:center;gap:6px;padding:8px 16px;border-radius:10px;border:none;
   background:linear-gradient(135deg,var(--brand),var(--brand2));color:#fff;cursor:pointer;font-size:14px;font-weight:700;font-family:inherit}
 /* ===== Hero ===== */
@@ -324,12 +325,14 @@ tr:last-child td{border-bottom:none}
 <!-- ===== 视图：登录注册 ===== -->
 <main id="view-auth" class="wrap" style="display:none">
   <div class="authcard">
+    <button class="mbtn" style="margin-bottom:14px" onclick="openGuard('login')"><span>📧 QQ 邮箱登录 / 注册（忘记密码可邮件找回）</span></button>
     <div class="authtabs">
       <button class="authtab active" id="tabLogin" onclick="setAuthTab('login')"><span>登录</span></button>
       <button class="authtab" id="tabReg" onclick="setAuthTab('register')"><span>注册</span></button>
     </div>
     <div id="authBody"></div>
-    <div class="demohint"><span>🧪 演示环境：账号数据仅保存在当前浏览器，请勿使用真实常用密码。管理员演示账号：<b>admin</b>，初始密码：<b>admin888</b>（登录后台后请尽快修改）。</span></div>
+    <div class="demohint"><span>📮 邮箱账号由 Authing 云端托管：用 QQ 邮箱注册，忘记密码时在登录框点「忘记密码」收邮件重置；商品、订单与卡密数据仍保存在本浏览器。</span></div>
+    <div class="demohint"><span>🧪 演示环境：本地账号数据仅保存在当前浏览器，请勿使用真实常用密码。管理员演示账号：<b>admin</b>，初始密码：<b>admin888</b>（登录后台后请尽快修改）。</span></div>
   </div>
 </main>
 
@@ -359,6 +362,11 @@ tr:last-child td{border-bottom:none}
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- Authing Guard 挂载点（模态框） -->
+<div id="authing-guard-container"></div>
+<link rel="stylesheet" href="https://cdn.authing.co/packages/guard/5.1.5/guard.min.css">
+<script src="https://cdn.authing.co/packages/guard/5.1.5/guard.min.js"></script>
 
 <script>
 /* ================= 数据层（演示：localStorage） ================= */
@@ -462,6 +470,7 @@ async function boot(){
     LS.set(K.cards,pool);
   }
   route();
+  initGuard();
 }
 
 /* ================= 主题与背景 ================= */
@@ -530,22 +539,49 @@ function renderNav(){
   let right=`<button class="theme-btn" id="themeBtn" onclick="cycleTheme()"><span>${i}</span><span>${n}</span></button>`;
   if(s){
     right+=`<div class="userchip"><span>👤</span><span class="uname">${esc(s.username)}</span>${s.role==='admin'?'<span class="role">管理员</span>':(hasAdminAccess()?'<span class="role">协管员</span>':'')}</div>
+      <button class="linkbtn plain" onclick="${isAuthingSession()?'openGuardReset()':'openChangePass()'}"><span>${isAuthingSession()?'邮箱重置密码':'修改密码'}</span></button>
       <button class="linkbtn" onclick="logout()"><span>退出</span></button>`;
   }else{
     right+=`<button class="loginbtn" onclick="location.hash='#/auth'"><span>登录 / 注册</span></button>`;
   }
   document.getElementById('navRight').innerHTML=right;
 }
-function logout(){localStorage.removeItem(K.session);toast('已退出登录');location.hash='#/';route();}
+function logout(){const ax=isAuthingSession();if(ax&&guard){try{guard.logout();}catch(e){}}localStorage.removeItem(K.session);toast('已退出登录');location.hash='#/';route();}
+/* ---- 自助修改密码（所有登录用户） ---- */
+function openChangePass(){
+  const s=session();
+  if(!s){toast('请先登录');location.hash='#/auth';return;}
+  openModal(`
+    <h3><span>🔒 修改密码 · ${esc(s.username)}</span><button class="close" onclick="closeModal()">✕</button></h3>
+    <div class="field"><label><span>当前密码</span></label><input id="cpOld" type="password" placeholder="请输入当前密码"></div>
+    <div class="field"><label><span>新密码（至少 6 位）</span></label><input id="cpNew" type="password" placeholder="请输入新密码"></div>
+    <div class="field"><label><span>确认新密码</span></label><input id="cpNew2" type="password" placeholder="再次输入新密码"></div>
+    <button class="mbtn" onclick="saveChangePass()"><span>确认修改</span></button>`);
+}
+async function saveChangePass(){
+  const s=session();
+  if(!s){closeModal();return;}
+  const oldP=document.getElementById('cpOld').value;
+  const newP=document.getElementById('cpNew').value;
+  const newP2=document.getElementById('cpNew2').value;
+  if(!oldP){toast('请输入当前密码');return;}
+  if(newP.length<6){toast('新密码至少 6 位');return;}
+  if(newP!==newP2){toast('两次输入的新密码不一致');return;}
+  const us=LS.get(K.users,[]);const u=us.find(x=>x.id===s.userId);
+  if(!u){closeModal();return;}
+  if(await sha(u.salt+oldP)!==u.passHash){toast('当前密码不正确');return;}
+  u.passHash=await sha(u.salt+newP);LS.set(K.users,us);
+  closeModal();toast('密码已修改，请牢记新密码');
+}
 
 /* ================= 商城 ================= */
 function renderCats(){
-  const all=['全部',...cats()];
-  if(curCat!=='全部'&&!all.includes(curCat))curCat='全部';
-  document.getElementById('cats').innerHTML=all.map((c,i)=>
+  const cs=cats();
+  if(curCat!=='全部'&&!cs.includes(curCat))curCat='全部';
+  document.getElementById('cats').innerHTML=cs.map((c,i)=>
     `<button class="cat ${c===curCat?'active':''}" onclick="setCatIdx(${i})"><span>${esc(c)}</span></button>`).join('');
 }
-function setCatIdx(i){curCat=['全部',...cats()][i]||'全部';renderCats();renderProducts();}
+function setCatIdx(i){const c=cats()[i];curCat=(c&&c!==curCat)?c:'全部';renderCats();renderProducts();}
 function renderProducts(){
   const q=document.getElementById('searchInput').value.trim().toLowerCase();
   const list=products().filter(p=>p.active&&(curCat==='全部'||p.cat===curCat)&&
@@ -586,6 +622,54 @@ function toast(msg){
   clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove('show'),2600);
 }
 
+/* ================= Authing 邮箱认证（Guard 模态框） ================= */
+const AUTHING_APP_ID='6b2d544397ad81604649f0fa';
+const OWNER_EMAIL='757030758@qq.com';
+let guard=null;
+function initGuard(){
+  if(typeof GuardFactory==='undefined'||!GuardFactory.Guard)return;
+  try{
+    guard=new GuardFactory.Guard({appId:AUTHING_APP_ID,mode:'modal',config:{lang:'zh-CN'}});
+    guard.start('#authing-guard-container').then(u=>{if(u)bridgeAuthing(u);}).catch(()=>{});
+    guard.on('login',u=>bridgeAuthing(u));
+    guard.trackSession().then(u=>{if(u&&!session())bridgeAuthing(u);}).catch(()=>{});
+  }catch(e){guard=null;}
+}
+function isAuthingSession(){
+  const s=session();if(!s)return false;
+  const u=LS.get(K.users,[]).find(x=>x.id===s.userId);
+  return !!(u&&u.authing);
+}
+function openGuard(scene){
+  if(!guard){toast('邮箱登录组件未加载，请检查网络后刷新页面');return;}
+  guard.trackSession().then(u=>{if(u){bridgeAuthing(u);return;}guard.show();if(scene==='register'&&guard.startRegister)guard.startRegister();}).catch(()=>{guard.show();if(scene==='register'&&guard.startRegister)guard.startRegister();});
+}
+function openGuardReset(){
+  if(!guard){toast('邮箱登录组件未加载，请检查网络后刷新页面');return;}
+  guard.show();
+  toast('请在登录框点「忘记密码」，通过 QQ 邮箱验证后设置新密码');
+}
+function authingResetHint(){toast('邮箱账号密码由 Authing 托管：请让用户在登录框点「忘记密码」，通过邮箱验证自助重置');}
+function bridgeAuthing(user){
+  const email=(user&&(user.email||user.username))||'';
+  if(!email||email.indexOf('@')<0)return;
+  const us=LS.get(K.users,[]);
+  let u=us.find(x=>x.email===email);
+  if(!u){
+    u={id:'u-ax-'+Date.now(),username:email,email,role:email===OWNER_EMAIL?'admin':'user',salt:'',passHash:'',authing:true,disabled:false,createdAt:new Date().toLocaleString('zh-CN')};
+    us.push(u);
+  }
+  if(email===OWNER_EMAIL)u.role='admin';
+  if(u.disabled){LS.set(K.users,us);if(guard)guard.hide();toast('该账号已被禁用，请联系店主');return;}
+  LS.set(K.users,us);
+  LS.set(K.session,{userId:u.id,username:u.username,role:u.role});
+  if(guard)guard.hide();
+  closeModal();
+  toast(`欢迎回来，${u.username}`);
+  location.hash=(u.role==='admin'||ADMIN_PERM_KEYS.some(k=>permsOf(u)[k]))?'#/admin':'#/';
+  route();
+}
+
 /* ================= 登录注册 ================= */
 function setAuthTab(t){authTab=t;renderAuth();}
 function renderAuth(){
@@ -594,11 +678,13 @@ function renderAuth(){
   document.getElementById('authBody').innerHTML=authTab==='login'?`
     <div class="field"><label><span>用户名</span></label><input id="loginUser" type="text" placeholder="输入用户名" autocomplete="username"></div>
     <div class="field"><label><span>密码</span></label><input id="loginPass" type="password" placeholder="输入密码" autocomplete="current-password"></div>
-    <button class="mbtn" onclick="doLogin()"><span>登 录</span></button>`:`
+    <button class="mbtn" onclick="doLogin()"><span>登 录</span></button>
+    <div style="text-align:center;margin-top:12px"><button class="linkbtn plain" onclick="openGuardReset()"><span>忘记密码？</span></button></div>`:`
     <div class="field"><label><span>用户名（3–20 位字母/数字/下划线）</span></label><input id="regUser" type="text" placeholder="设置用户名" autocomplete="username"></div>
     <div class="field"><label><span>密码（至少 6 位）</span></label><input id="regPass" type="password" placeholder="设置密码" autocomplete="new-password"></div>
     <div class="field"><label><span>确认密码</span></label><input id="regPass2" type="password" placeholder="再次输入密码" autocomplete="new-password"></div>
-    <button class="mbtn" onclick="doRegister()"><span>注册并登录</span></button>`;
+    <button class="mbtn" onclick="doRegister()"><span>注册并登录</span></button>
+    <div style="text-align:center;margin-top:12px"><button class="linkbtn plain" onclick="openGuard('register')"><span>改用 QQ 邮箱注册（可邮件找回密码）</span></button></div>`;
 }
 async function doLogin(){
   const u=document.getElementById('loginUser').value.trim();
@@ -627,6 +713,35 @@ async function doRegister(){
   LS.set(K.session,{userId:user.id,username:u,role:'user'});
   toast('注册成功，已自动登录');
   location.hash='#/';route();
+}
+/* ---- 更改管理员密码：验证原密码后设置新密码 ---- */
+function openAdminReset(){
+  const admin=LS.get(K.users,[]).find(x=>x.role==='admin');
+  if(!admin){toast('未找到管理员账号');return;}
+  openModal(`
+    <h3><span>🔑 更改我的新密码</span><button class="close" onclick="closeModal()">✕</button></h3>
+    <p class="qrhint" style="text-align:left;margin-bottom:12px"><span>为管理员账号「${esc(admin.username)}」更改密码：请先输入原来密码验证，再设置新密码（仅影响本浏览器），完成后自动登录。</span></p>
+    <div class="field"><label><span>原来密码</span></label><input id="arOld" type="password" placeholder="请输入原来密码" autocomplete="current-password"></div>
+    <div class="field"><label><span>新密码（至少 6 位）</span></label><input id="arNew" type="password" placeholder="设置新密码" autocomplete="new-password"></div>
+    <div class="field"><label><span>确认新密码</span></label><input id="arNew2" type="password" placeholder="再次输入新密码" autocomplete="new-password"></div>
+    <button class="mbtn" onclick="doAdminReset()"><span>确认修改并登录</span></button>`);
+}
+async function doAdminReset(){
+  const oldP=document.getElementById('arOld').value;
+  const np=document.getElementById('arNew').value;
+  const np2=document.getElementById('arNew2').value;
+  if(!oldP){toast('请输入原来密码');return;}
+  if(np.length<6){toast('新密码至少 6 位');return;}
+  if(np!==np2){toast('两次输入的密码不一致');return;}
+  const us=LS.get(K.users,[]);const admin=us.find(x=>x.role==='admin');
+  if(!admin){closeModal();return;}
+  if(await sha(admin.salt+oldP)!==admin.passHash){toast('原来密码不正确');return;}
+  admin.passHash=await sha(admin.salt+np);
+  admin.disabled=false;
+  LS.set(K.users,us);
+  LS.set(K.session,{userId:admin.id,username:admin.username,role:'admin'});
+  closeModal();toast('密码已修改，已自动登录');
+  location.hash='#/admin';route();
 }
 
 /* ================= 购买与支付 ================= */
@@ -1132,7 +1247,7 @@ function removeQr(m){
 function adminUsersHtml(){
   const s=session();
   const rows=LS.get(K.users,[]).map(u=>`<tr>
-    <td><span>${esc(u.username)}</span></td>
+    <td><span>${u.authing?'📧 ':''}${esc(u.username)}</span></td>
     <td><span class="badge ${u.role==='admin'?'admin':(ADMIN_PERM_KEYS.some(k=>permsOf(u)[k])?'admin':'off')}"><span>${u.role==='admin'?'管理员':(ADMIN_PERM_KEYS.some(k=>permsOf(u)[k])?'协管员':'买家')}</span></span></td>
     <td><span>${permSummary(u)}</span></td>
     <td><span class="badge ${u.disabled?'cancelled':'on'}"><span>${u.disabled?'已禁用':'正常'}</span></span></td>
@@ -1140,7 +1255,7 @@ function adminUsersHtml(){
     <td>${u.role==='admin'?'<span>—</span>':`
       <button class="mini primary" onclick="openPerms('${u.id}')"><span>🛡️ 权限</span></button>
       <button class="mini" onclick="toggleUser('${u.id}')"><span>${u.disabled?'启用':'禁用'}</span></button>
-      <button class="mini" onclick="resetPass('${u.id}')"><span>重置密码</span></button>
+      <button class="mini" onclick="${u.authing?'authingResetHint()':'resetPass(\''+u.id+'\')'}"><span>${u.authing?'邮件重置':'重置密码'}</span></button>
       <button class="mini red" onclick="askDeleteUser('${u.id}')"><span>删除</span></button>`}</td></tr>`).join('');
   return `<div class="panel">
     <h4><span>用户管理</span></h4>
@@ -1155,6 +1270,16 @@ function adminUsersHtml(){
       ${siteCfg().logoImg?`<button class="mini red" onclick="removeSiteLogo()"><span>恢复默认水豚图标</span></button>`:''}
     </div>
     <p class="qrhint" style="margin-top:10px;text-align:left"><span>默认已内置水豚「撸撸」图标，所有访客可见；上传自定义图片小于 500KB，演示环境下仅本浏览器生效。</span></p></div>
+  ${isAuthingSession()?`<div class="panel" style="margin-top:16px">
+    <h4><span>👤 管理员账号（QQ 邮箱托管）</span></h4>
+    <p class="qrhint" style="text-align:left"><span>当前管理员为邮箱账号「${esc(s.username)}」，由 Authing 云端托管：账号名即邮箱，不可在此改名；密码请点导航栏「邮箱重置密码」或登录框「忘记密码」，通过邮件验证重置。</span></p></div>`:`<div class="panel" style="margin-top:16px">
+    <h4><span>👤 管理员账号</span></h4>
+    <div class="formgrid">
+      <div class="field"><label><span>当前登录账号</span></label><input type="text" value="${esc((LS.get(K.users,[]).find(x=>x.role==='admin')||{}).username||s.username)}" disabled></div>
+      <div class="field"><label><span>新账号名（3–20 位字母/数字/下划线）</span></label><input id="newAdminName" type="text" placeholder="设置新的管理员账号名" autocomplete="username"></div>
+    </div>
+    <button class="mini primary" onclick="changeAdminName()"><span>保存账号名</span></button>
+    <p class="qrhint" style="margin-top:10px;text-align:left"><span>修改后请用新账号名登录，密码不变；初始演示账号为 admin。账号名不能与其他用户重复。</span></p></div>
   <div class="panel" style="margin-top:16px">
     <h4><span>🔒 修改管理员密码</span></h4>
     <div class="formgrid">
@@ -1162,7 +1287,7 @@ function adminUsersHtml(){
       <div class="field"><label><span>新密码（至少 6 位）</span></label><input id="newPass" type="password" autocomplete="new-password"></div>
     </div>
     <button class="mini primary" onclick="changeAdminPass()"><span>确认修改</span></button>
-    <p class="qrhint" style="margin-top:10px;text-align:left"><span>初始演示密码为 admin888，正式使用前请务必修改。</span></p></div>`;
+    <p class="qrhint" style="margin-top:10px;text-align:left"><span>初始演示密码为 admin888，正式使用前请务必修改。</span></p></div>`}`;
 }
 function toggleUser(uid){
   const us=LS.get(K.users,[]);const u=us.find(x=>x.id===uid);
@@ -1234,8 +1359,24 @@ function removeSiteLogo(){
   const site=siteCfg();delete site.logoImg;LS.set(K.site,site);
   toast('已恢复默认图标');renderNav();renderAdmin();
 }
+function changeAdminName(){
+  const s=session();
+  if(!s||s.role!=='admin'){toast('仅超级管理员可操作');return;}
+  if(isAuthingSession()){toast('邮箱托管账号的账号名即邮箱，不可在此修改');return;}
+  const name=document.getElementById('newAdminName').value.trim();
+  if(!/^[A-Za-z0-9_]{3,20}$/.test(name)){toast('账号名需为 3–20 位字母/数字/下划线');return;}
+  const us=LS.get(K.users,[]);const u=us.find(x=>x.id===s.userId);
+  if(!u||u.role!=='admin')return;
+  if(name===u.username){toast('账号名未变化');return;}
+  if(us.some(x=>x.username===name&&x.id!==u.id)){toast('该账号名已被占用');return;}
+  u.username=name;LS.set(K.users,us);
+  LS.set(K.session,{userId:u.id,username:name,role:u.role});
+  toast('管理员账号名已修改，请用新账号登录');
+  renderNav();renderAdmin();
+}
 async function changeAdminPass(){
   const s=session();
+  if(isAuthingSession()){toast('邮箱托管账号请通过「邮箱重置密码」邮件重置');return;}
   const oldP=document.getElementById('oldPass').value;
   const newP=document.getElementById('newPass').value;
   if(newP.length<6){toast('新密码至少 6 位');return;}

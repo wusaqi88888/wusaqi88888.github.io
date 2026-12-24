@@ -238,10 +238,15 @@ tr:last-child td{border-bottom:none}
   background:var(--card2);border:1px solid var(--brand);color:var(--text);font-size:14px;box-shadow:var(--shadow);
   opacity:0;pointer-events:none;transition:.3s;max-width:86vw;text-align:center}
 .toast.show{opacity:1}
+.permgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:16px}
+.permitem{display:flex;align-items:center;gap:9px;padding:11px 13px;border:1px solid var(--line);border-radius:11px;cursor:pointer;font-size:13px;background:var(--card);transition:.2s}
+.permitem:hover{border-color:var(--brand)}
+.permitem input{width:16px;height:16px;accent-color:var(--brand);cursor:pointer}
 @media (max-width:760px){
   .nav-links{display:none}
   .hero{padding:40px 0 22px}
   .formgrid{grid-template-columns:1fr}
+  .permgrid{grid-template-columns:1fr}
   .userchip .uname{max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
 </style>
@@ -410,6 +415,28 @@ function siteCfg(){return LS.get(K.site,{})}
 function pIcon(p){return p.iconImg?`<img src="${p.iconImg}" alt="">`:`<span>${esc(p.icon||'📦')}</span>`}
 function sIcon(o){return o.iconImg?`<img class="sicon" src="${o.iconImg}" alt="">`:`<span style="font-size:20px">${esc(o.icon||'📦')}</span>`}
 
+/* ================= 权限系统 ================= */
+/* 可授予的权限：buy=允许购买；其余为后台模块。「用户与设置」始终仅超级管理员(role=admin)可用 */
+const PERM_DEFS=[['buy','🛒 允许购买商品'],['products','📦 商品管理'],['cats','🗂️ 分类管理'],['cards','🔑 卡密库存'],['search','🔎 卡密查询'],['orders','🧾 订单管理'],['qrs','💳 收款码设置']];
+const ADMIN_PERM_KEYS=['products','cats','cards','search','orders','qrs','users'];
+function permsOf(u){
+  if(!u)return{};
+  if(u.role==='admin'){const all={};PERM_DEFS.forEach(([k])=>all[k]=true);all.users=true;return all;}
+  return Object.assign({buy:true,products:false,cats:false,cards:false,search:false,orders:false,qrs:false,users:false},u.perms||{});
+}
+function myPerms(){const s=session();if(!s)return{};return permsOf(LS.get(K.users,[]).find(x=>x.id===s.userId));}
+function can(k){return !!myPerms()[k];}
+function hasAdminAccess(){const p=myPerms();return ADMIN_PERM_KEYS.some(k=>p[k]);}
+function permSummary(u){
+  const p=permsOf(u);
+  if(u.role==='admin')return '全部权限';
+  const mods=PERM_DEFS.filter(([k])=>k!=='buy'&&p[k]).length;
+  const parts=[];
+  if(!p.buy)parts.push('禁止购买');
+  if(mods)parts.push(`后台${mods}项`);
+  return parts.length?parts.join(' · '):'普通买家';
+}
+
 /* ================= 初始化 ================= */
 async function boot(){
   if(!localStorage.getItem(K.users)){
@@ -477,7 +504,7 @@ function route(){
   let h=location.hash||'#/';
   const s=session();
   if(h==='#/orders'&&!s){toast('请先登录后再查看订单');h='#/auth';location.hash=h;}
-  if(h==='#/admin'&&(!s||s.role!=='admin')){toast('管理后台仅限管理员登录');h=s?'#/':'#/auth';location.hash=h;}
+  if(h==='#/admin'&&(!s||!hasAdminAccess())){toast('管理后台仅限授权用户登录');h=s?'#/':'#/auth';location.hash=h;}
   const map={'#/':'view-shop','#/orders':'view-orders','#/auth':'view-auth','#/admin':'view-admin'};
   Object.values(map).forEach(id=>document.getElementById(id).style.display='none');
   document.getElementById(map[h]||'view-shop').style.display='block';
@@ -497,12 +524,12 @@ function renderNav(){
   const h=location.hash||'#/';
   let links=`<a href="#/" class="${h==='#/'?'active':''}"><span>商品中心</span></a>`;
   if(s)links+=`<a href="#/orders" class="${h==='#/orders'?'active':''}"><span>我的订单</span></a>`;
-  if(s&&s.role==='admin')links+=`<a href="#/admin" class="${h==='#/admin'?'active':''}"><span>管理后台</span></a>`;
+  if(s&&hasAdminAccess())links+=`<a href="#/admin" class="${h==='#/admin'?'active':''}"><span>管理后台</span></a>`;
   document.getElementById('navLinks').innerHTML=links;
   const [k,i,n]=THEMES[themeIdx];
   let right=`<button class="theme-btn" id="themeBtn" onclick="cycleTheme()"><span>${i}</span><span>${n}</span></button>`;
   if(s){
-    right+=`<div class="userchip"><span>👤</span><span class="uname">${esc(s.username)}</span>${s.role==='admin'?'<span class="role">管理员</span>':''}</div>
+    right+=`<div class="userchip"><span>👤</span><span class="uname">${esc(s.username)}</span>${s.role==='admin'?'<span class="role">管理员</span>':(hasAdminAccess()?'<span class="role">协管员</span>':'')}</div>
       <button class="linkbtn" onclick="logout()"><span>退出</span></button>`;
   }else{
     right+=`<button class="loginbtn" onclick="location.hash='#/auth'"><span>登录 / 注册</span></button>`;
@@ -524,6 +551,7 @@ function renderProducts(){
   const list=products().filter(p=>p.active&&(curCat==='全部'||p.cat===curCat)&&
     (!q||(p.name+p.desc+p.cat+(p.tags||[]).join('')).toLowerCase().includes(q)));
   document.getElementById('emptyTip').style.display=list.length?'none':'block';
+  const sess=session();const noBuy=!!sess&&!can('buy');
   document.getElementById('productGrid').innerHTML=list.map(p=>{
     const st=stockOf(p.id);
     return `<div class="pcard">
@@ -537,7 +565,7 @@ function renderProducts(){
         <div class="price"><b><span>¥${p.price}</span></b>${p.orig?`<s><span>¥${p.orig}</span></s>`:''}</div>
         <span class="stock"><span>库存 ${st}</span></span>
       </div>
-      <button class="buy" ${st<=0?'disabled':''} onclick="openBuy(${p.id})"><span>${st>0?'立即购买':'已售罄'}</span></button>
+      <button class="buy" ${st<=0||noBuy?'disabled':''} onclick="openBuy(${p.id})"><span>${noBuy?'购买受限':(st>0?'立即购买':'已售罄')}</span></button>
     </div>`;
   }).join('');
 }
@@ -581,7 +609,7 @@ async function doLogin(){
   if(user.disabled){toast('该账号已被禁用，请联系店主');return;}
   LS.set(K.session,{userId:user.id,username:user.username,role:user.role});
   toast(`欢迎回来，${user.username}`);
-  location.hash=user.role==='admin'?'#/admin':'#/';
+  location.hash=hasAdminAccess()?'#/admin':'#/';
   route();
 }
 async function doRegister(){
@@ -606,6 +634,7 @@ let buyPid=null,payOid=null;
 function openBuy(pid){
   const s=session();
   if(!s){toast('请先登录后再购买');location.hash='#/auth';return;}
+  if(!can('buy')){toast('您的账号已被限制购买，请联系店主');return;}
   const p=products().find(x=>x.id===pid);
   const st=stockOf(pid);
   if(!p||st<=0){toast('该商品暂时无货');return;}
@@ -715,9 +744,12 @@ function copyKey(k){
 
 /* ================= 管理后台 ================= */
 const ADMIN_TABS=[['products','📦 商品管理'],['cats','🗂️ 分类管理'],['cards','🔑 卡密库存'],['search','🔎 卡密查询'],['orders','🧾 订单管理'],['qrs','💳 收款码设置'],['users','👥 用户与设置']];
-function setAdminTab(t){adminTab=t;renderAdmin();}
+function setAdminTab(t){if(!can(t))return;adminTab=t;renderAdmin();}
 function renderAdmin(){
-  const s=session();if(!s||s.role!=='admin')return;
+  const s=session();if(!s||!hasAdminAccess())return;
+  const tabs=ADMIN_TABS.filter(([k])=>can(k));
+  if(!tabs.length)return;
+  if(!can(adminTab))adminTab=tabs[0][0];
   const os=orders();const today=new Date().toLocaleDateString('zh-CN');
   const stats=[
     [products().filter(p=>p.active).length,'在售商品'],
@@ -727,16 +759,16 @@ function renderAdmin(){
   ];
   document.getElementById('statRow').innerHTML=stats.map(([v,l])=>
     `<div class="stat"><b><span>${v}</span></b><span>${l}</span></div>`).join('');
-  document.getElementById('adminTabs').innerHTML=ADMIN_TABS.map(([k,l])=>
+  document.getElementById('adminTabs').innerHTML=tabs.map(([k,l])=>
     `<button class="atab ${adminTab===k?'active':''}" onclick="setAdminTab('${k}')"><span>${l}</span></button>`).join('');
   const body=document.getElementById('adminBody');
-  if(adminTab==='products')body.innerHTML=adminProductsHtml();
-  if(adminTab==='cats')body.innerHTML=adminCatsHtml();
-  if(adminTab==='cards')body.innerHTML=adminCardsHtml();
-  if(adminTab==='search')body.innerHTML=adminSearchHtml();
-  if(adminTab==='orders')body.innerHTML=adminOrdersHtml();
-  if(adminTab==='qrs')body.innerHTML=adminQrsHtml();
-  if(adminTab==='users')body.innerHTML=adminUsersHtml();
+  if(adminTab==='products'&&can('products'))body.innerHTML=adminProductsHtml();
+  if(adminTab==='cats'&&can('cats'))body.innerHTML=adminCatsHtml();
+  if(adminTab==='cards'&&can('cards'))body.innerHTML=adminCardsHtml();
+  if(adminTab==='search'&&can('search'))body.innerHTML=adminSearchHtml();
+  if(adminTab==='orders'&&can('orders'))body.innerHTML=adminOrdersHtml();
+  if(adminTab==='qrs'&&can('qrs'))body.innerHTML=adminQrsHtml();
+  if(adminTab==='users'&&can('users'))body.innerHTML=adminUsersHtml();
 }
 /* ---- 商品管理 ---- */
 function adminProductsHtml(){
@@ -1101,17 +1133,20 @@ function adminUsersHtml(){
   const s=session();
   const rows=LS.get(K.users,[]).map(u=>`<tr>
     <td><span>${esc(u.username)}</span></td>
-    <td><span class="badge ${u.role==='admin'?'admin':'off'}"><span>${u.role==='admin'?'管理员':'买家'}</span></span></td>
+    <td><span class="badge ${u.role==='admin'?'admin':(ADMIN_PERM_KEYS.some(k=>permsOf(u)[k])?'admin':'off')}"><span>${u.role==='admin'?'管理员':(ADMIN_PERM_KEYS.some(k=>permsOf(u)[k])?'协管员':'买家')}</span></span></td>
+    <td><span>${permSummary(u)}</span></td>
     <td><span class="badge ${u.disabled?'cancelled':'on'}"><span>${u.disabled?'已禁用':'正常'}</span></span></td>
     <td><span>${u.createdAt}</span></td>
     <td>${u.role==='admin'?'<span>—</span>':`
+      <button class="mini primary" onclick="openPerms('${u.id}')"><span>🛡️ 权限</span></button>
       <button class="mini" onclick="toggleUser('${u.id}')"><span>${u.disabled?'启用':'禁用'}</span></button>
       <button class="mini" onclick="resetPass('${u.id}')"><span>重置密码</span></button>
       <button class="mini red" onclick="askDeleteUser('${u.id}')"><span>删除</span></button>`}</td></tr>`).join('');
   return `<div class="panel">
     <h4><span>用户管理</span></h4>
-    <table><thead><tr><th><span>用户名</span></th><th><span>角色</span></th><th><span>状态</span></th><th><span>注册时间</span></th><th><span>操作</span></th></tr></thead>
-    <tbody>${rows}</tbody></table></div>
+    <table><thead><tr><th><span>用户名</span></th><th><span>角色</span></th><th><span>权限</span></th><th><span>状态</span></th><th><span>注册时间</span></th><th><span>操作</span></th></tr></thead>
+    <tbody>${rows}</tbody></table>
+    <p class="qrhint" style="margin-top:10px;text-align:left"><span>点「🛡️ 权限」可为每个用户单独配置：是否允许购买、以及可进入哪些后台模块。授予后台权限的用户成为「协管员」，登录后只能看到被授权的模块；「用户与设置」始终仅超级管理员可用。</span></p></div>
   <div class="panel" style="margin-top:16px">
     <h4><span>🎨 店铺图标</span></h4>
     <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
@@ -1160,6 +1195,29 @@ function askDeleteUser(uid){
 function deleteUser(uid){
   LS.set(K.users,LS.get(K.users,[]).filter(x=>x.id!==uid||x.role==='admin'));
   closeModal();toast('用户已删除');renderAdmin();
+}
+/* ---- 用户自定义权限 ---- */
+function openPerms(uid){
+  const s=session();
+  if(!s||s.role!=='admin'){toast('仅超级管理员可配置权限');return;}
+  const u=LS.get(K.users,[]).find(x=>x.id===uid);
+  if(!u||u.role==='admin')return;
+  const p=permsOf(u);
+  openModal(`
+    <h3><span>🛡️ 配置权限 · ${esc(u.username)}</span><button class="close" onclick="closeModal()">✕</button></h3>
+    <p class="qrhint" style="text-align:left;margin-bottom:14px"><span>勾选即授权。授予任意后台模块后，该用户成为「协管员」，可登录管理后台协助打理店铺，且只能看到被授权的模块；「用户与设置」始终仅超级管理员可用。</span></p>
+    <div class="permgrid">${PERM_DEFS.map(([k,l])=>`<label class="permitem"><input type="checkbox" id="perm_${k}" ${p[k]?'checked':''}><span>${l}</span></label>`).join('')}</div>
+    <button class="mbtn" onclick="savePerms('${uid}')"><span>保存权限</span></button>`);
+}
+function savePerms(uid){
+  const s=session();
+  if(!s||s.role!=='admin')return;
+  const us=LS.get(K.users,[]);const u=us.find(x=>x.id===uid);
+  if(!u||u.role==='admin')return;
+  const perms={};
+  PERM_DEFS.forEach(([k])=>{const el=document.getElementById('perm_'+k);perms[k]=el?el.checked:false;});
+  u.perms=perms;LS.set(K.users,us);
+  closeModal();toast(`已更新「${u.username}」的权限`);renderAdmin();
 }
 function uploadSiteLogo(input){
   const f=input.files&&input.files[0];

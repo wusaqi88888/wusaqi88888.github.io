@@ -254,6 +254,13 @@ tr:last-child td{border-bottom:none}
   .permgrid{grid-template-columns:1fr}
   .userchip .uname{max-width:70px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 }
+/* ===== 彩色文字 · 透明框架 ===== */
+@keyframes rainbowflow{0%{background-position:0% 50%}100%{background-position:400% 50%}}
+body *{color:transparent!important;background-image:linear-gradient(90deg,#ff6b6b,#ffa94d,#ffd43b,#69db7c,#4dabf7,#9775fa,#f783ac,#ff6b6b)!important;background-size:400% 100%!important;-webkit-background-clip:text!important;background-clip:text!important;animation:rainbowflow 12s linear infinite}
+body svg,body svg *,option{color:var(--text)!important;background:none!important;-webkit-background-clip:border-box!important;background-clip:border-box!important;animation:none!important}
+header,.modal,.pcard,.step,.faq details,.search,.cat,.userchip,.pill,.hero .badge,footer .note,.keybox,.mbtn,.nav-links a,.theme-btn,.toast,.picon,.logo .mark,input,select,textarea,button,.permitem{background-color:transparent!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+input,select,textarea{caret-color:var(--text)}
+@media (prefers-reduced-motion:reduce){body *{animation:none!important}}
 </style>
 </head>
 <body data-theme="dark">
